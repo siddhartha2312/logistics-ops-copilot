@@ -35,6 +35,17 @@ ROW_TESTS = {
         " - (SELECT SUM(cost_eur) FROM truck_runs WHERE run_id IN (SELECT run_id FROM run_stops))) < 0.01",
     "is_on_time is NULL exactly for cancelled shipments":
         "SELECT COUNT(*) = 0 FROM v_shipments WHERE (is_on_time IS NULL) <> (is_cancelled = 1)",
+    "v_node_days has one row per node per day":
+        "SELECT (SELECT COUNT(*) FROM v_node_days) = (SELECT COUNT(*) FROM nodes)"
+        " * (julianday((SELECT MAX(run_date) FROM truck_runs)) - julianday((SELECT MIN(run_date) FROM truck_runs)) + 1)",
+    "no trucks arrive at a closed node":
+        "SELECT COUNT(*) = 0 FROM v_node_days WHERE is_open = 0 AND trucks_arrived > 0",
+    "v_shipper_nodes shares add up to 1 per shipper":
+        "SELECT MAX(ABS(t - 1)) < 1e-9 FROM (SELECT SUM(share_of_volume) t FROM v_shipper_nodes"
+        " GROUP BY shipper_id HAVING SUM(packages) > 0)",
+    "v_shipper_daily volume equals total volume":
+        "SELECT (SELECT SUM(actual_packages) FROM v_shipper_daily)"
+        " = (SELECT SUM(packages) FROM shipments WHERE status <> 'Cancelled')",
 }
 
 # 2. Definitions: the golden question answered through the views must match
@@ -67,6 +78,17 @@ GOLDEN_TESTS = {
                GROUP BY r.node_id, r.run_date) d
              JOIN nodes n USING (node_id)
              WHERE d.load > n.daily_capacity_pallets GROUP BY node_id""",
+    "H3": """SELECT d.shipper_country AS country, SUM(d.actual_packages) AS unplanned_packages
+             FROM v_shipper_daily d
+             JOIN holidays h ON h.country = d.shipper_country AND h.holiday_date = d.day
+             WHERE d.has_forecast = 0 AND d.day BETWEEN '2026-01-01' AND '2026-12-31'
+             GROUP BY d.shipper_country""",
+    "M9": """SELECT day, shipper_name, gap_packages AS gap FROM v_shipper_daily
+             WHERE day >= '2026-01-01' AND ABS(gap_packages) > 200""",
+    "M10": """SELECT i.node_id FROM v_node_days i
+              WHERE i.country = 'IT' AND i.day = '2026-06-02' AND i.is_open = 0
+                AND EXISTS (SELECT 1 FROM v_node_days e
+                            WHERE e.country = 'ES' AND e.day = '2026-06-02' AND e.is_open = 1)""",
     "H2": """SELECT account_manager, SUM(avoidable_cost_share_eur) AS avoidable_cost_eur
              FROM v_shipper_avoidable_cost WHERE run_date BETWEEN '2026-07-01' AND '2026-09-30'
              GROUP BY account_manager ORDER BY avoidable_cost_eur DESC""",

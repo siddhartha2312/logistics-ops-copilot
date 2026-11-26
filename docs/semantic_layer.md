@@ -77,3 +77,49 @@ shippers and Account Managers without double-counting milkruns.
 | avoidable_cost_share_eur | `avoidable_cost_eur / n_stops` |
 
 Avoidable cost per AM = `SUM(avoidable_cost_share_eur)` grouped by `account_manager`.
+
+## v_node_days: one row per node per day
+
+Every calendar day from the first to the last truck run, for every node.
+
+| Column | Meaning |
+|---|---|
+| node_id, city, country, node_type, operating_days | Node (`operating_days` = `Mon-Sun` or `Mon-Sat`) |
+| day, week_start | Date and its Sunday-start week |
+| is_sunday, is_bank_holiday, holiday_name | Calendar flags (holidays in the node's country) |
+| trucks_arrived, pallets_arrived | Trucks and pallets arriving that day (0 if none) |
+| daily_capacity_pallets | Node capacity |
+| is_open | 1 if open, 0 if closed (bank holiday with no trucks, or Sunday at a Mon-Sat node) |
+| closed_reason | `Bank holiday`, `Sunday (Mon-Sat node)`, or NULL if open |
+
+Node load vs capacity per day = `pallets_arrived` vs `daily_capacity_pallets`.
+
+## v_shipper_nodes: one row per shipper per node
+
+Where each shipper's packages are dropped, over all dates.
+
+| Column | Meaning |
+|---|---|
+| shipper_id, shipper_name, account_manager, shipper_country | Shipper |
+| node_id, node_city, node_country | Node where the packages were dropped |
+| packages, pickup_days | Non-cancelled packages and pickup days at that node |
+| first_pickup_date, last_pickup_date | Date range of drops at that node |
+| share_of_volume | Share of the shipper's total volume dropped at that node |
+| is_main_node | 1 for the node with the shipper's most packages |
+
+For a specific period, use `v_shipments` (filter `pickup_date`, group by `node_id`).
+
+## v_shipper_daily: one row per shipper per day with a forecast or volume
+
+Includes days with volume but no forecast (unlike `v_attainment_daily`).
+
+| Column | Meaning |
+|---|---|
+| shipper_id, shipper_name, account_manager, shipper_country | Shipper |
+| day, week_start | Date and week |
+| has_forecast | 1 if a forecast row exists, else 0 |
+| forecast_packages | Forecast, 0 if none |
+| actual_packages | Non-cancelled packages picked up, 0 if none |
+| gap_packages | actual − forecast (negative = under forecast) |
+
+Unplanned volume = `SUM(actual_packages) WHERE has_forecast = 0`.

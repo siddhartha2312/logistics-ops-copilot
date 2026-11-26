@@ -15,6 +15,11 @@ covers what views can't hold (periods, thresholds, ranking rules).
 - **Week** = Sunday to Saturday, labelled by its Sunday date (`week_start`).
   SQLite: `date(d, '-' || strftime('%w', d) || ' days')`. Never use `%W` (Monday weeks).
   A week belongs to a period if its `week_start` falls inside the period.
+- **Week number** ("week 10", "wk30"): Sunday-start weeks; **week 1 starts on the
+  year's first Sunday**. Days before that Sunday belong to the last week (52 or 53) of
+  the previous year. SQLite `strftime('%U', d)` gives this number, except that `'00'`
+  means the previous year's last week. Example: week 10 of 2026 = 8–14 March 2026.
+  "Week N vs last year" compares week N of each year.
 - **Pickup date** = `truck_runs.run_date`. Use it for volume, attainment, cost,
   utilisation, on-time and node load, and to decide which period a run belongs to.
 - **Shipment counts by status** (e.g. cancelled, on hold) use `shipments.created_date`.
@@ -33,6 +38,10 @@ covers what views can't hold (periods, thresholds, ranking rules).
   - Healthy band: 90%–110%. "Missed the band" = below 90% or above 110%.
   - When ranking shippers by attainment, ignore low volume: weekly forecast
     below 50 packages, or quarterly forecast below 500 packages.
+- **Forecast vs actual gap** for a shipper-day = actual − forecast (negative = under
+  forecast). "Any day" means every shipper-day with a forecast **or** volume: days with
+  volume but no forecast count with forecast 0. Use `v_shipper_daily.gap_packages`;
+  "gap of more than N" = `ABS(gap_packages) > N`. Attainment still uses forecast days only.
 - **Unplanned volume** = actual volume on a shipper-day with **no** forecast row
   (e.g. shipping on a bank holiday without opting in). Holidays match the
   shipper's country.
@@ -61,6 +70,16 @@ covers what views can't hold (periods, thresholds, ranking rules).
 - **Avoidable cost** = wasted-truck cost + ad-hoc premium. Both parts, always.
   For a multi-stop run, split the cost equally across its stops (`run_stops`).
   Attribute to Account Managers through `shippers.account_manager`.
+
+## Nodes and calendars
+
+- **Node closed**: a node is closed on its country's **bank holidays**, except the
+  country's holiday hub (its largest warehouse), which opens when holiday trucks
+  arrive. Nodes with `operating_days = 'Mon-Sat'` are also closed on **Sundays**.
+  Use `v_node_days.is_open`. "Open" does not need trucks on a normal day.
+- **Where a shipper drops**: a shipper's packages go to the node of each truck run,
+  so most shippers drop at several nodes. Use `v_shipper_nodes` (main node =
+  `is_main_node = 1`) or `v_shipments.node_id` for a period.
 
 ## Milkruns and exceptions
 

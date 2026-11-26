@@ -26,6 +26,14 @@ PEAK_START = date(2025, 11, 28)
 PEAK_END = date(2025, 12, 24)
 BOTTLENECK_NODE = "N-UK-01"
 BOTTLENECK_SHIPPERS = 50  # first 50 UK shippers deliver to the tight node
+# Small delivery stations open Mon-Sat only. Their Sunday trucks go to a nearby
+# 7-day node in the same country (scenario 13). Key = Mon-Sat node, value = partner.
+MON_SAT_NODES = {
+    "N-UK-07": "N-UK-03", "N-UK-10": "N-UK-05",   # Bristol -> Birmingham, Edinburgh -> Glasgow
+    "N-FR-08": "N-FR-03", "N-FR-10": "N-FR-07",   # Nice -> Marseille, Rennes -> Nantes
+    "N-IT-07": "N-IT-08", "N-IT-10": "N-IT-04",   # Venice -> Verona, Bari -> Naples
+    "N-ES-06": "N-ES-04", "N-ES-09": "N-ES-08",   # Malaga -> Seville, Murcia -> Alicante
+}
 
 # Shipper schedules (spec: 80% Mon-Fri, 10% Mon-Sun, 10% six-day).
 # Python weekday numbers: Mon=0 ... Sun=6.
@@ -205,6 +213,7 @@ def generate_nodes(rng):
                     "country": country,
                     "city": city,
                     "daily_capacity_pallets": capacity,
+                    "operating_days": "Mon-Sat" if node_id in MON_SAT_NODES else "Mon-Sun",
                 }
             )
     return pd.DataFrame(rows)
@@ -774,6 +783,37 @@ def generate_exceptions(truck_runs, shipments, rng):
     return out.sort_values(["exception_date", "exception_id"]).reset_index(drop=True)
 
 
+def reroute_closed_node_runs(truck_runs, shipments, nodes, holidays):
+    """Send trucks away from nodes that are closed that day (scenario 13).
+
+    - Bank holidays: each country opens only its largest warehouse (the holiday hub);
+      every holiday truck in that country goes there.
+    - Sundays: Mon-Sat nodes are closed; their trucks go to the partner node.
+    Done after generation, so the random sequence (and all other data) is unchanged.
+    """
+    country_of = dict(zip(nodes["node_id"], nodes["country"]))
+    warehouses = nodes[nodes["node_type"] == "warehouse"]
+    hub = warehouses.sort_values("daily_capacity_pallets").groupby("country")["node_id"].last().to_dict()
+    holiday_keys = set(zip(holidays["country"], pd.to_datetime(holidays["holiday_date"]).dt.date))
+
+    run_day = pd.to_datetime(truck_runs["run_date"]).dt.date
+    run_country = truck_runs["node_id"].map(country_of)
+    on_holiday = pd.Series([(c, d) in holiday_keys for c, d in zip(run_country, run_day)],
+                           index=truck_runs.index)
+    to_hub = on_holiday & (truck_runs["node_id"] != run_country.map(hub))
+    truck_runs.loc[to_hub, "node_id"] = run_country[to_hub].map(hub)
+
+    is_sunday = pd.to_datetime(truck_runs["run_date"]).dt.dayofweek == 6
+    to_partner = is_sunday & truck_runs["node_id"].isin(MON_SAT_NODES)
+    truck_runs.loc[to_partner, "node_id"] = truck_runs.loc[to_partner, "node_id"].map(MON_SAT_NODES)
+
+    moved = to_hub | to_partner
+    new_node = dict(zip(truck_runs.loc[moved, "run_id"], truck_runs.loc[moved, "node_id"]))
+    hit = shipments["run_id"].isin(new_node)
+    shipments.loc[hit, "node_id"] = shipments.loc[hit, "run_id"].map(new_node)
+    return int(to_hub.sum()), int(to_partner.sum()), hub
+
+
 def _to_sql_dates(df, date_cols, datetime_cols):
     """Store dates/times as ISO text so SQLite stays easy to query."""
     out = df.copy()
@@ -893,6 +933,9 @@ def main():
     forecasts = generate_forecasts(pending)
     shipments = generate_shipments(pending, rng)
     exceptions = generate_exceptions(truck_runs, shipments, rng)
+    to_hub, to_partner, hub = reroute_closed_node_runs(truck_runs, shipments, nodes, holidays)
+    print(f"Rerouted {to_hub} bank-holiday runs to holiday hubs {hub}")
+    print(f"Rerouted {to_partner} Sunday runs away from Mon-Sat nodes")
 
     # Drop helper columns (names starting with '_') before saving.
     def public(df):
