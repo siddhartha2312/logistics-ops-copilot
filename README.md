@@ -132,6 +132,7 @@ regardless of column names, row order or rounding.
 | v3 | + semantic layer: verified SQL views for the business definitions | 15 / 15 (100%) | 8 / 10 (80%) | $0.0015 | 7.8 s |
 | v3.1 | + glossary gaps closed (week numbers, node closures, unforecast days), 3 more views | 20 / 20 (100%) | (refreshed below) | $0.0016 | 7.7 s |
 | v3.2 | + call logging · **new 32-question held-out set** | **20 / 20 (100%)** | **23 / 29 (79%)** + 3 clarify, unscored | $0.0015 | 7.6 s |
+| v3.3 | 23/24 (96%) | – | $0.0017 | 6.4 s |
 
 All scores use the current answer key and judge ([change log](evals/golden_changes.md)).
 In v3.1, four held-out questions moved to the dev set once their definitions were added

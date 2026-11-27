@@ -1,0 +1,311 @@
+id,difficulty,question,retried,cost_usd,seconds,ai_sql,assumptions,passed,reason,ai_answer
+E1,easy,How many shipments were cancelled last quarter?,False,0.0012332000000000003,3.6815809160034405,"SELECT COUNT(*) AS cancelled_shipments
+FROM v_shipments
+WHERE is_cancelled = 1
+  AND created_date BETWEEN '2026-07-01' AND '2026-09-30';","Last quarter = Q3 2026 (2026-07-01 to 2026-09-30), since today is 2026-10-19. | The quarter is applied to created_date, because the glossary counts shipments by status on created_date rather than pickup date.",True,all answer columns found,"**946 shipments were cancelled in Q3 2026** (July 1 to September 30, 2026). The count covers shipments created in that window and marked as cancelled."
+E2,easy,How many active shippers do we have per country?,False,0.0012387000000000001,4.058823084007599,"SELECT country,
+       COUNT(*) AS active_shippers
+FROM shippers
+WHERE status = 'active'
+GROUP BY country
+ORDER BY active_shippers DESC;","'Active' means shippers.status = 'active' (excludes 'de-listed'), counted as of today with no date filter. | Country is the shipper's country (shippers.country), as the glossary specifies for shipper metrics.",True,all answer columns found,"Italy (IT) and Spain (ES) have the most active shippers, with 242 each. France (FR) has 235 and the UK has 233. These counts cover shippers currently marked active, as of today, with no date range applied."
+E3,easy,What % of UK shipments were held at customs?,False,0.0013678,4.119962917000521,"SELECT COUNT(is_customs_hold) AS shipments,
+       ROUND(100.0 * AVG(is_customs_hold), 1) AS customs_hold_pct
+FROM v_shipments
+WHERE shipper_country = 'UK';","'UK shipments' means shipments whose shipper is based in the UK (shippers.country = 'UK'), not shipments delivered to UK nodes. | No period was given, so the rate covers all shipments in the data (up to 2026-09-30). | Cancelled shipments are excluded from the denominator, as the view's is_customs_hold is NULL for them.",True,all answer columns found,"**8.5%** of UK shipments were held at customs. This covers all shipments in the data up to 30 September 2026, counting only those whose shipper is based in the UK and leaving out cancelled shipments. That is 101,295 shipments in total."
+E4,easy,How many truck runs were ad-hoc in September 2026?,False,0.0011338000000000001,2.3236865000071703,"SELECT COUNT(*) AS adhoc_runs
+FROM v_truck_runs
+WHERE is_adhoc = 1
+  AND run_date BETWEEN '2026-09-01' AND '2026-09-30';","September 2026 means pickup dates (run_date) from 2026-09-01 to 2026-09-30. | Ad-hoc runs are counted regardless of run_outcome, so wasted ad-hoc runs are included.",True,all answer columns found,"There were 32 ad-hoc truck runs in September 2026. This counts runs with pickup dates from September 1 to September 30, 2026, and includes all ad-hoc runs whatever their outcome, so runs that were wasted are included in the 32."
+E5,easy,Which node has the highest daily pallet capacity?,False,0.0012003,2.8407669169973815,"SELECT node_id,
+       city,
+       country,
+       node_type,
+       daily_capacity_pallets
+FROM nodes
+WHERE daily_capacity_pallets = (
+    SELECT MAX(daily_capacity_pallets)
+    FROM nodes
+);","Daily capacity is taken from the static nodes.daily_capacity_pallets value, so ties for the highest value are all returned.",True,all answer columns found,"The node with the highest daily pallet capacity is N-FR-02, a warehouse in Lyon, France, which can handle 792 pallets per day. This is the only node at that maximum, so no ties need to be considered. The figure comes from each node's listed daily capacity across the whole network, not from any specific date range."
+M1,medium,"Compare on-time rate and cost per package for milkrun vs direct, last quarter.",False,0.0018571,7.6363523329928285,"WITH shipment_stats AS (
+  SELECT run_type,
+         ROUND(100.0 * AVG(is_on_time), 1) AS on_time_pct,
+         SUM(volume_packages) AS packages
+  FROM v_shipments
+  WHERE pickup_date BETWEEN '2026-07-01' AND '2026-09-30'
+  GROUP BY run_type
+),
+run_cost AS (
+  SELECT run_type,
+         SUM(cost_eur) AS total_cost_eur
+  FROM v_truck_runs
+  WHERE run_date BETWEEN '2026-07-01' AND '2026-09-30'
+  GROUP BY run_type
+)
+SELECT s.run_type,
+       s.on_time_pct,
+       ROUND(c.total_cost_eur / s.packages, 3) AS cost_per_package_eur
+FROM shipment_stats s
+JOIN run_cost c
+  ON c.run_type = s.run_type
+ORDER BY s.run_type;","Last quarter = Q3 2026, 2026-07-01 to 2026-09-30 (pickup/run date). | On-time rate uses v_shipments.is_on_time, so cancelled and not-yet-due shipments are excluded from the denominator; due-but-undelivered count as not on time. | Cost per package = total cost_eur of all truck runs in the quarter, including wasted runs, divided by packages of non-cancelled shipments on those runs. | Run type is taken from the shipment's truck run (direct vs milkrun).",True,all answer columns found,"Direct runs were on time 89.4% of the time, at a cost of €4.879 per package, while milkrun runs were on time 74.0% of the time, at €2.673 per package. This covers Q3 2026 (1 July to 30 September 2026, by pickup or run date). Cancelled and not-yet-due shipments are left out of the on-time rate, and due shipments not yet delivered count as late."
+M2,medium,What was our weekly attainment for FR shippers last quarter?,False,0.0019262000000000003,8.919986959008384,"SELECT week_start,
+       SUM(actual_packages) AS actual_packages,
+       SUM(forecast_packages) AS forecast_packages,
+       ROUND(100.0 * SUM(actual_packages) / SUM(forecast_packages), 1) AS attainment_pct
+FROM v_attainment_daily
+WHERE shipper_country = 'FR'
+  AND week_start BETWEEN '2026-07-01' AND '2026-09-30'
+GROUP BY week_start
+ORDER BY week_start;","Last quarter = Q3 2026 (2026-07-01 to 2026-09-30), per the glossary. | A week belongs to the quarter if its week_start falls inside it, so the week starting 2026-06-28 is excluded even though its days from 1 July fall in Q3. | FR shippers = shippers.country 'FR' (v_attainment_daily.shipper_country). | Attainment = SUM(actual_packages) / SUM(forecast_packages) over forecast days only, aggregated per week, not an average of daily ratios. | Weekly figures are shown for every week in the quarter that has forecast days; the healthy band is 90%-110%.",True,all answer columns found,"FR shipper attainment was between 95.9% and 98.9% in every week of Q3 2026 (1 July to 30 September), so all 13 weeks sat inside the 90-110% healthy band. Weekly attainment was 96.3% in the week starting 12 July and 98.9% in the week starting 5 July, with the lowest at 95.9% in the week starting 16 August. The count covers shippers in France, with weeks counted by their start date, so the week starting 28 June is excluded."
+M3,medium,Which 10 shippers had the lowest attainment in Q3 2026?,False,0.0018868000000000001,7.7717155830032425,"SELECT shipper_id,
+       shipper_name,
+       SUM(forecast_packages) AS forecast_packages,
+       SUM(actual_packages) AS actual_packages,
+       ROUND(100.0 * SUM(actual_packages) / SUM(forecast_packages), 1) AS attainment_pct
+FROM v_attainment_daily
+WHERE day BETWEEN '2026-07-01' AND '2026-09-30'
+GROUP BY shipper_id, shipper_name
+HAVING SUM(forecast_packages) >= 500
+ORDER BY attainment_pct ASC
+LIMIT 10;","Q3 2026 = 2026-07-01 to 2026-09-30, matched on forecast day (pickup date). | Attainment = SUM(actual_packages) / SUM(forecast_packages) over forecast days only, not an average of daily ratios. | Low-volume shippers excluded from the ranking: quarterly forecast below 500 packages. | Lowest attainment means the lowest attainment percentage, ranked ascending.",True,all answer columns found,"The 10 shippers with the lowest attainment in Q3 2026 (July 1 to September 30) were, from lowest: Turner, Ford and Dobson 87 at 65.0%, Bruneau 263 at 65.1%, Desarrollo Globales S.L.N.E 813 at 66.4%, Trevisan e figli 525 at 66.6%, Cox and Sons 94 at 67.4%, Rogers-James 115 at 67.8%, Franklin-Jackson 162 at 68.5%, Masson SA 381 at 68.5%, Roy Toussaint et Fils 385 at 69.0%, and Fisher Ltd 13 at 69.3%. Only shippers with at least 500 forecast packages for the quarter were included."
+M4,medium,Did any de-listed shipper have volume after being de-listed?,False,0.0014980000000000002,4.942941999994218,"SELECT s.shipper_id,
+       s.name AS shipper_name,
+       s.delisted_date,
+       COUNT(v.shipment_id) AS shipments_after_delisting,
+       SUM(v.volume_packages) AS packages_after_delisting,
+       MIN(v.pickup_date) AS first_pickup_after,
+       MAX(v.pickup_date) AS last_pickup
+FROM shippers s
+JOIN v_shipments v
+  ON v.shipper_id = s.shipper_id
+WHERE s.status = 'de-listed'
+  AND v.pickup_date > s.delisted_date
+  AND v.is_cancelled = 0
+GROUP BY s.shipper_id, s.name, s.delisted_date
+ORDER BY packages_after_delisting DESC;","A shipper is de-listed when shippers.status = 'de-listed'; volume after de-listing means pickups with pickup_date strictly after shippers.delisted_date. | Volume = non-cancelled packages (volume_packages), counted by pickup date (truck run date), data ends 2026-09-30. | Returns only shippers with at least one non-cancelled shipment after their de-listed date; an empty result means no such volume.",True,both empty,"No, none of the de-listed shippers had any volume after their de-listing date. The check covered all shippers currently marked as de-listed and counted their non-cancelled packages by pickup date through September 30, 2026, and no shipper had a pickup after its de-listed date. The result is empty, so no matching data was found."
+M5,medium,What was average truck utilisation by country last month?,False,0.0013379000000000002,4.082913291989826,"SELECT node_country,
+       SUM(pallets_loaded) AS pallets_loaded,
+       SUM(pallet_capacity) AS pallet_capacity,
+       ROUND(100.0 * SUM(pallets_loaded) / SUM(pallet_capacity), 1) AS utilisation_pct
+FROM v_truck_runs
+WHERE run_date BETWEEN '2026-09-01' AND '2026-09-30'
+GROUP BY node_country
+ORDER BY utilisation_pct DESC;","Last month = September 2026 (2026-09-01 to 2026-09-30), by run_date. | Country = destination node's country (v_truck_runs.node_country), as the glossary specifies for truck metrics. | Utilisation is pooled as SUM(pallets_loaded) / SUM(pallet_capacity) across all runs, not an average of per-truck ratios, so 'average' means the pooled average. | All runs are included, including wasted runs (their capacity counts in the denominator).",True,all answer columns found,"Average truck utilisation for September 2026 was highest in the UK at 71.2%, with Spain (71.0%), Italy (70.9%) and France (70.6%) close behind. The figures cover all truck runs dated 1–30 September 2026, grouped by destination country, and include wasted runs in the capacity count. All four countries sit within about 0.6 percentage points of each other."
+H1,hard,"Which nodes went over capacity during peak 2025, and on how many days?",False,0.0013342999999999999,3.617690833998495,"SELECT node_id,
+       city,
+       country,
+       COUNT(*) AS days_over_capacity
+FROM v_node_days
+WHERE day BETWEEN '2025-11-28' AND '2025-12-24'
+  AND pallets_arrived > daily_capacity_pallets
+GROUP BY node_id, city, country
+ORDER BY days_over_capacity DESC, node_id;","Peak 2025 = 2025-11-28 to 2025-12-24, both dates inclusive. | A node is over capacity on a day when pallets_arrived (trucks arriving that day, by run_date) is greater than daily_capacity_pallets. | Only nodes with at least one over-capacity day in the period are listed.",True,all answer columns found,"Only one node went over capacity during peak 2025 (28 November to 24 December 2025, both dates included): London (node N-UK-01, UK), on 19 days. A day counts as over capacity when the pallets arriving that day exceeded the node's daily capacity. No other node had an over-capacity day in that period."
+H2,hard,Which Account Managers' shippers drove the most avoidable cost last quarter?,False,0.0014491,4.549358541000402,"SELECT account_manager,
+       ROUND(SUM(avoidable_cost_share_eur), 2) AS avoidable_cost_eur
+FROM v_shipper_avoidable_cost
+WHERE run_date BETWEEN '2026-07-01' AND '2026-09-30'
+GROUP BY account_manager
+ORDER BY avoidable_cost_eur DESC;","Last quarter = Q3 2026, 2026-07-01 to 2026-09-30, filtered on run_date (pickup date). | Avoidable cost is wasted-truck cost plus ad-hoc premium, split equally across each run's stops and attributed to the shipper's Account Manager via v_shipper_avoidable_cost. | All Account Managers are ranked; no minimum-volume threshold applied, as the glossary's thresholds cover shipper rankings rather than AM rankings.",True,all answer columns found,"Denis Davies's shippers drove the most avoidable cost in Q3 2026 (1 July to 30 September, by pickup date), at €21,625.74, followed by Alphonse Durand at €19,988.22 and Angelica Santi at €17,452.26. All 25 Account Managers are ranked in the table, with the lowest at €950.43 (Ester Ofelia Sales Arroyo)."
+H3,hard,"How much unplanned volume did we get on bank holidays in 2026, by country?",False,0.0015047,5.317843583005015,"SELECT d.shipper_country,
+       SUM(d.actual_packages) AS unplanned_packages
+FROM v_shipper_daily d
+JOIN holidays h
+  ON h.country = d.shipper_country
+ AND h.holiday_date = d.day
+WHERE d.has_forecast = 0
+  AND d.day BETWEEN '2026-01-01' AND '2026-12-31'
+GROUP BY d.shipper_country
+ORDER BY unplanned_packages DESC;","Unplanned volume = actual packages on shipper-days with no forecast row (has_forecast = 0), per the glossary. | A bank holiday is matched to the shipper's country (shippers.country via v_shipper_daily.shipper_country) using the holidays table. | '2026' covers 2026-01-01 to 2026-12-31; data ends 2026-09-30, so the figures cover January to September only. | Country is the shipper's country, since this is a shipper metric.",True,all answer columns found,"Unplanned volume on bank holidays in 2026 was highest in France at 3,402 packages, followed by the UK at 2,900, Italy at 2,285, and Spain at 1,763. ""Unplanned"" here means shipper-days with no forecast, and bank holidays are matched to each shipper's own country. The figures cover 1 January to 30 September 2026, since the data ends on 30 September."
+H4,hard,Which shippers missed the +/-10% attainment band for 3+ consecutive weeks?,False,0.0023041000000000003,11.932928333000746,"WITH weekly AS (
+  SELECT shipper_id,
+         shipper_name,
+         week_start,
+         SUM(actual_packages) * 1.0 / NULLIF(SUM(forecast_packages), 0) AS attainment
+  FROM v_attainment_daily
+  GROUP BY shipper_id, shipper_name, week_start
+),
+flagged AS (
+  SELECT shipper_id,
+         shipper_name,
+         week_start,
+         CASE WHEN attainment < 0.9 OR attainment > 1.1 THEN 1 ELSE 0 END AS missed
+  FROM weekly
+  WHERE attainment IS NOT NULL
+),
+missed_runs AS (
+  SELECT f1.shipper_id,
+         f1.shipper_name,
+         f1.week_start
+  FROM flagged f1
+  JOIN flagged f2
+    ON f2.shipper_id = f1.shipper_id
+   AND f2.week_start = date(f1.week_start, '+7 days')
+   AND f2.missed = 1
+  JOIN flagged f3
+    ON f3.shipper_id = f1.shipper_id
+   AND f3.week_start = date(f1.week_start, '+14 days')
+   AND f3.missed = 1
+  WHERE f1.missed = 1
+)
+SELECT DISTINCT shipper_id,
+       shipper_name
+FROM missed_runs
+ORDER BY shipper_name;","Attainment is measured weekly (Sunday-start weeks) as SUM(actual_packages) / SUM(forecast_packages) over forecast days only. | 'Missed the band' means weekly attainment below 90% or above 110%. | 3+ consecutive weeks means three or more adjacent weeks (7 days apart) with a forecast, all outside the band. | Weeks with no forecast, or a total forecast of 0, are not counted and break the consecutive run. | No low-volume filter is applied, since the question asks which shippers missed the band rather than ranking them.",True,all answer columns found,"**268 shippers** missed the ±10% band (weekly actual-to-forecast below 90% or above 110%) for three or more consecutive weeks. The check covers every week in the daily attainment data, counting only days that had a forecast. The full list is in the table, sorted alphabetically by shipper name, starting with Adam 453."
+H5,hard,"For milkruns, which shippers are most often the cause of late node arrivals?",False,0.0029917,14.979971875000047,"WITH late_milkruns AS (
+  SELECT run_id
+  FROM v_truck_runs
+  WHERE run_type = 'milkrun'
+    AND is_late = 1
+),
+stops AS (
+  SELECT rs.run_id,
+         rs.shipper_id,
+         rs.stop_sequence,
+         (julianday(rs.actual_pickup_time) - julianday(rs.planned_pickup_time)) * 1440.0 AS lateness_min
+  FROM run_stops rs
+  JOIN late_milkruns lm ON lm.run_id = rs.run_id
+),
+with_delay AS (
+  SELECT run_id,
+         shipper_id,
+         stop_sequence,
+         lateness_min - COALESCE(LAG(lateness_min) OVER (PARTITION BY run_id ORDER BY stop_sequence), 0) AS delay_added_min
+  FROM stops
+),
+blamed AS (
+  SELECT run_id,
+         shipper_id,
+         ROW_NUMBER() OVER (PARTITION BY run_id ORDER BY delay_added_min DESC, stop_sequence) AS rn
+  FROM with_delay
+),
+shipper_milkruns AS (
+  SELECT rs.shipper_id,
+         COUNT(DISTINCT rs.run_id) AS milkruns
+  FROM run_stops rs
+  JOIN v_truck_runs v ON v.run_id = rs.run_id
+  WHERE v.run_type = 'milkrun'
+  GROUP BY rs.shipper_id
+)
+SELECT b.shipper_id,
+       sh.name AS shipper_name,
+       COUNT(*) AS late_milkruns_caused,
+       sm.milkruns AS milkruns_total,
+       ROUND(100.0 * COUNT(*) / sm.milkruns, 1) AS pct_of_milkruns_late_caused
+FROM blamed b
+JOIN shippers sh ON sh.shipper_id = b.shipper_id
+JOIN shipper_milkruns sm ON sm.shipper_id = b.shipper_id
+WHERE b.rn = 1
+  AND sm.milkruns >= 20
+GROUP BY b.shipper_id, sh.name, sm.milkruns
+ORDER BY late_milkruns_caused DESC;","Period not specified, so all milkrun data is included (no date filter). | A late milkrun is a completed milkrun with is_late = 1 (actual arrival after planned arrival at the node). | Each stop's lateness = actual_pickup_time minus planned_pickup_time in minutes. Delay added = its lateness minus the previous stop's lateness by stop_sequence; the first stop uses 0 as the previous lateness. | Each late milkrun is blamed on the single stop that added the most delay; ties go to the earlier stop. | The 20-milkrun minimum is applied to the number of milkruns the shipper appears in (any stop), not only the ones where they were blamed. | Shipper names come from the shippers table.",True,all answer columns found,"Adam 453 is the shipper most often blamed for late milkrun arrivals, causing 185 late milkruns, or 96.9% of the 191 milkruns it appeared in. Anichini-Zabarella SPA 579 (178 late milkruns, 97.3%) and Ferrand 496 (171, 96.6%) follow. This covers all dates, only late milkruns, and only shippers in at least 20 milkruns; 961 shippers met that bar, and the full ranked list is in the table."
+M6,medium,List of shippers whose weekly volume stayed constant (within ±5%) in week 20 compared to last year.,False,0.0023634000000000003,10.98320445799618,"WITH wk AS (
+  SELECT shipper_id,
+         shipper_name,
+         week_start,
+         SUM(actual_packages) AS packages
+  FROM v_shipper_daily
+  WHERE week_start IN ('2026-05-17', '2025-05-18')
+  GROUP BY shipper_id, shipper_name, week_start
+)
+SELECT cur.shipper_id,
+       cur.shipper_name,
+       prev.packages AS packages_week20_2025,
+       cur.packages AS packages_week20_2026,
+       ROUND(100.0 * (cur.packages - prev.packages) / prev.packages, 1) AS change_pct
+FROM wk AS cur
+JOIN wk AS prev
+  ON prev.shipper_id = cur.shipper_id
+ WHERE cur.week_start = '2026-05-17'
+   AND prev.week_start = '2025-05-18'
+   AND prev.packages > 0
+   AND ABS(cur.packages - prev.packages) <= 0.05 * prev.packages
+ORDER BY cur.shipper_id;","Week 20 of 2026 = week starting Sunday 2026-05-17 (to 2026-05-23); week 20 of 2025 = week starting Sunday 2025-05-18 (to 2025-05-24), using the Sunday-start week 1 rule. | Weekly volume = non-cancelled packages by pickup date (v_shipper_daily.actual_packages), summed over the week. | 'Stayed constant within ±5%' = week 20 2026 volume within 5% of week 20 2025 volume (inclusive), measured relative to 2025. | Shippers with zero volume in week 20 2025 are excluded, since the percentage change is undefined. | Shippers with no volume in week 20 2026 are excluded, since they fall outside the ±5% band.",True,all answer columns found,"**212 shippers** had weekly volume within ±5% of last year in week 20: week 20 of 2026 (May 17–23) compared with week 20 of 2025 (May 18–24). Volume counts non-cancelled packages by pickup date. The full list, with each shipper's week 20 volumes and percentage change, is in the table."
+M7,medium,List of nodes which were closed in Italy but open in Spain in July 2025.,False,0.0020380000000000003,9.70511183301278,"WITH it_closed AS (
+  SELECT DISTINCT node_id, country
+  FROM v_node_days
+  WHERE country = 'IT'
+    AND day BETWEEN '2025-07-01' AND '2025-07-31'
+    AND is_open = 0
+),
+es_open AS (
+  SELECT DISTINCT node_id, country
+  FROM v_node_days
+  WHERE country = 'ES'
+    AND day BETWEEN '2025-07-01' AND '2025-07-31'
+    AND is_open = 1
+)
+SELECT node_id, country, 'Closed on at least one day (IT)' AS July_2025_status
+FROM it_closed
+UNION ALL
+SELECT node_id, country, 'Open on at least one day (ES)' AS July_2025_status
+FROM es_open
+ORDER BY country, node_id;","A single node sits in one country, so 'closed in Italy but open in Spain' cannot apply to the same node. I read it as two lists: Italian nodes closed on at least one day in July 2025, and Spanish nodes open on at least one day in July 2025. | July 2025 = 2025-07-01 to 2025-07-31, using v_node_days.day. | Node country is nodes.country as shown in v_node_days.country; closure uses is_open = 0 (bank holidays, or Sundays at Mon-Sat nodes).",True,all answer columns found,"No single node is both closed in Italy and open in Spain, because each node belongs to one country. For July 2025 (1 to 31 July), two Italian nodes were closed on at least one day: N-IT-07 and N-IT-10. Ten Spanish nodes were open on at least one day: N-ES-01 through N-ES-10."
+M8,medium,Truck wastage: which country had the most wasted trucks in week 30 of 2026?,False,0.0015467999999999999,5.177990958007285,"SELECT node_country,
+       COUNT(*) AS wasted_trucks
+FROM v_truck_runs
+WHERE week_start = '2026-07-26'
+  AND is_wasted = 1
+GROUP BY node_country
+ORDER BY wasted_trucks DESC;","Week 30 of 2026 is the Sunday-start week beginning 2026-07-26 (26 July to 1 August 2026), with week 1 starting on the first Sunday of the year, 2026-01-04. | A wasted truck is a truck run with run_outcome = 'wasted' (is_wasted = 1). | Country is the destination node's country (v_truck_runs.node_country), as the glossary specifies for truck metrics. | Each truck run counts once, by its pickup date (run_date) week.",True,all answer columns found,"The country with the most wasted trucks in week 30 of 2026 was the UK, with 16 wasted truck runs. Italy and France tied for second with 7 each, and Spain had 5. This covers the week of 26 July to 1 August 2026, counting each truck run once by its pickup date and by the country of its destination."
+M9,medium,"For any day in 2026, list date, shipper name, country, actual, forecast and gap, where the gap between actual and forecast is more than 200 packages.",False,0.0019079,8.337966666993452,"SELECT day,
+       shipper_name,
+       shipper_country,
+       actual_packages,
+       forecast_packages,
+       gap_packages
+FROM v_shipper_daily
+WHERE day BETWEEN '2026-01-01' AND '2026-12-31'
+  AND ABS(gap_packages) > 200
+ORDER BY day, shipper_name;","'In 2026' = 2026-01-01 to 2026-12-31. The data ends on 2026-09-30, so effectively January to September 2026. | Gap = actual minus forecast from v_shipper_daily.gap_packages. 'More than 200' means ABS(gap) > 200, so both over- and under-forecasts count. | Days with volume but no forecast are included, with forecast 0, as the glossary's 'any day' rule requires. | Country is shippers.country (shipper_country), as the glossary specifies for shipper metrics.",True,all answer columns found,"There are 124 shipper-days in 2026 (data runs to 30 September) where actual and forecast packages differ by more than 200 in either direction. The full list, with date, shipper, country, actual, forecast and gap, is in the table, sorted by date starting 5 January 2026. For example, on 5 January, Campbell-Price 237 (UK) had a forecast of 232 packages and no actual shipments, and on 15 February the same shipper had 226 actual packages against no forecast."
+M10,medium,Which nodes were closed in Italy but open in Spain on 2 June 2026?,False,0.0017562,7.162819292003405,"SELECT node_id,
+       city,
+       country,
+       is_open,
+       closed_reason,
+       holiday_name
+FROM v_node_days
+WHERE day = '2026-06-02'
+  AND ((country = 'IT' AND is_open = 0)
+       OR (country = 'ES' AND is_open = 1))
+ORDER BY country, node_id;","No node is in both countries, so the question is read as two sets on 2026-06-02: Italian nodes that were closed, and Spanish nodes that were open. | Node country uses the node's own country (v_node_days.country), with codes 'IT' and 'ES'. | Closed means is_open = 0 and open means is_open = 1, as defined in v_node_days. | Only nodes with a row for that day in v_node_days are included, i.e. nodes with truck runs in the data range.",True,all answer columns found,"On 2 June 2026, nine Italian nodes were closed and ten Spanish nodes were open: Rome, Turin, Naples, Bologna, Florence, Venice, Verona, Genoa and Bari in Italy, and Madrid, Barcelona, Valencia, Seville, Bilbao, Malaga, Zaragoza, Alicante, Murcia and Vigo in Spain. All nine Italian closures are due to the Festa della Repubblica bank holiday. Only nodes with truck runs in the data are included."
+M11,medium,"avg pickup delay by carrier for UK in Q3, in minutes",False,0.0013955,4.448817249998683,"SELECT carrier,
+       COUNT(pickup_delay_min) AS completed_runs,
+       ROUND(AVG(pickup_delay_min), 1) AS avg_pickup_delay_min
+FROM v_truck_runs
+WHERE node_country = 'UK'
+  AND run_outcome = 'completed'
+  AND run_date BETWEEN '2026-07-01' AND '2026-09-30'
+GROUP BY carrier
+ORDER BY avg_pickup_delay_min DESC;","Q3 2026 = pickup dates 2026-07-01 to 2026-09-30, using run_date (pickup date). | UK is matched on the destination node's country (node_country), as the glossary specifies for truck metrics, not on the shipper's country. | Pickup delay is averaged over completed runs only, per run (not weighted by packages or pallets), with negative values for early pickups included. | Carriers are ordered from the largest average delay to the smallest.",True,all answer columns found,"Across the eight carriers, DB Schenker had the highest average pickup delay for UK destinations in Q3 2026, at 9.8 minutes per completed run, followed closely by Kuehne+Nagel and Dachser at 9.4 minutes each. Wincanton had the lowest average at 8.7 minutes. The period covers pickups from 1 July to 30 September 2026, counting only completed runs with a UK destination, and early pickups are included as negative delays."
+M12,medium,"top 10 shippers by volume growth, Q3 vs Q2",False,0.0020866,30.51906858399161,"WITH quarterly AS (
+  SELECT shipper_id,
+         shipper_name,
+         SUM(CASE WHEN pickup_date BETWEEN '2026-04-01' AND '2026-06-30' THEN volume_packages ELSE 0 END) AS q2_packages,
+         SUM(CASE WHEN pickup_date BETWEEN '2026-07-01' AND '2026-09-30' THEN volume_packages ELSE 0 END) AS q3_packages
+  FROM v_shipments
+  WHERE pickup_date BETWEEN '2026-04-01' AND '2026-09-30'
+  GROUP BY shipper_id, shipper_name
+)
+SELECT shipper_id,
+       shipper_name,
+       q2_packages,
+       q3_packages,
+       ROUND(100.0 * (q3_packages - q2_packages) / q2_packages, 1) AS growth_pct
+FROM quarterly
+WHERE q2_packages >= 500
+ORDER BY growth_pct DESC
+LIMIT 10;","Q2 = 2026-04-01 to 2026-06-30 (base period), Q3 = 2026-07-01 to 2026-09-30, using calendar 2026 quarters. | Volume = non-cancelled packages by pickup date (v_shipments.volume_packages). | Low-volume filter: only shippers with at least 500 packages in Q2 (base quarter) are ranked, per the glossary rule. | Growth = (Q3 packages - Q2 packages) / Q2 packages.",True,all answer columns found,"Bajamonti, Virgilio e Giolitti s.r.l. (S0630) had the largest volume growth, rising from 630 packages in Q2 to 12,232 in Q3, an increase of 1,438.6%. The next two were Baracca e figli (S0535, up 624.2%) and Scarfoglio-Trincavelli SPA (S0732, up 426.8%). The comparison covers Q2 2026 (April 1 to June 30) against Q3 2026 (July 1 to September 30), counts non-cancelled packages by pickup date, and includes only shippers with at least 500 packages in Q2."
+M13,medium,forecast accuracy by country for September,False,0.0015868000000000002,6.004296541999793,"SELECT shipper_country,
+       SUM(forecast_packages) AS forecast_packages,
+       SUM(abs_gap_packages) AS abs_gap_packages,
+       ROUND(100.0 * (1 - SUM(abs_gap_packages) * 1.0 / NULLIF(SUM(forecast_packages), 0)), 1) AS forecast_accuracy_pct
+FROM v_shipper_daily
+WHERE day BETWEEN '2026-09-01' AND '2026-09-30'
+GROUP BY shipper_country
+ORDER BY shipper_country;","September means the calendar month 2026-09-01 to 2026-09-30, by pickup day. | Country is the shipper's country (shippers.country), as in v_shipper_daily.shipper_country. | Forecast accuracy = 1 - (SUM of absolute gaps / SUM of forecast), over shipper-days with a forecast or volume, aggregated before dividing (not averaged daily). Attainment is not used because it lets misses cancel out. | Accuracy can fall below 0% if the absolute error exceeds total forecast volume.",True,all answer columns found,"Forecast accuracy in September 2026 was between 91.8% and 92.4% in every country, so the four countries performed almost the same. Italy was highest at 92.4%, France lowest at 91.8%, and Spain and the UK were both at 91.9%. Figures cover pickups from September 1 to September 30, grouped by the shipper's country."
+M14,medium,how are we doing on on-time lately?,False,0.0014096,4.899944000004325,"SELECT COUNT(is_on_time) AS due_shipments,
+       SUM(is_on_time) AS on_time_shipments,
+       ROUND(100.0 * AVG(is_on_time), 1) AS on_time_pct
+FROM v_shipments
+WHERE pickup_date BETWEEN '2026-09-03' AND '2026-09-30';","'Lately' = the last 28 days of data, 2026-09-03 to 2026-09-30, filtered on pickup_date. | On-time rate = shipments delivered on or before promised_date / non-cancelled shipments that are due. Cancelled and not-yet-due shipments are excluded via v_shipments.is_on_time being NULL. | Results are shown for the whole network, not split by service level, shipper or country.",True,all answer columns found,"On-time performance over the last 28 days (pickups from 3 to 30 September 2026) is 79.9%. Of the 20,391 shipments that were due in that window, 16,290 were delivered on or before their promised date. Cancelled shipments and shipments not yet due are excluded, and the figure covers the whole network rather than any single service level, shipper or country."

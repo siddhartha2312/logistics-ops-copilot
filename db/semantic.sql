@@ -29,8 +29,11 @@ SELECT s.shipment_id,
        CASE WHEN s.status = 'Cancelled' THEN 0 ELSE s.packages END AS volume_packages,
        s.packages,
        s.pallets,
-       -- NULL for cancelled, so AVG() uses non-cancelled shipments as the denominator
+       -- Due = promised date on or before the last day of data. Later ones can't be judged yet.
+       CASE WHEN s.promised_date <= (SELECT MAX(run_date) FROM truck_runs) THEN 1 ELSE 0 END AS is_due,
+       -- NULL for cancelled and not-yet-due, so AVG() uses due, non-cancelled shipments
        CASE WHEN s.status = 'Cancelled' THEN NULL
+            WHEN s.promised_date > (SELECT MAX(run_date) FROM truck_runs) THEN NULL
             WHEN s.delivered_to_node_date IS NOT NULL
              AND s.delivered_to_node_date <= s.promised_date THEN 1
             ELSE 0 END                                  AS is_on_time,
@@ -90,6 +93,10 @@ SELECT tr.run_id,
        CASE WHEN tr.run_outcome <> 'completed' OR tr.actual_arrival_time IS NULL THEN NULL
             WHEN tr.actual_arrival_time > tr.planned_arrival_time THEN 1
             ELSE 0 END                                  AS is_late,
+       -- Minutes late at pickup; NULL unless completed (wasted runs have a pickup time but no pickup)
+       CASE WHEN tr.run_outcome = 'completed' AND tr.actual_pickup_time IS NOT NULL
+            THEN (julianday(tr.actual_pickup_time) - julianday(tr.planned_pickup_time)) * 1440
+            END                                         AS pickup_delay_min,
        CASE WHEN tr.is_adhoc = 1 THEN tr.cost_eur * 0.6 / 1.6 ELSE 0 END AS adhoc_premium_eur,
        CASE WHEN tr.run_outcome = 'wasted' THEN tr.cost_eur ELSE 0 END
      + CASE WHEN tr.is_adhoc = 1 THEN tr.cost_eur * 0.6 / 1.6 ELSE 0 END AS avoidable_cost_eur,
@@ -214,7 +221,8 @@ SELECT k.shipper_id,
        CASE WHEN f.shipper_id IS NOT NULL THEN 1 ELSE 0 END AS has_forecast,
        COALESCE(f.forecast_packages, 0)                 AS forecast_packages,
        COALESCE(a.actual_packages, 0)                   AS actual_packages,
-       COALESCE(a.actual_packages, 0) - COALESCE(f.forecast_packages, 0) AS gap_packages
+       COALESCE(a.actual_packages, 0) - COALESCE(f.forecast_packages, 0) AS gap_packages,
+       ABS(COALESCE(a.actual_packages, 0) - COALESCE(f.forecast_packages, 0)) AS abs_gap_packages
 FROM keys k
 JOIN shippers sh ON sh.shipper_id = k.shipper_id
 LEFT JOIN actual a    ON a.shipper_id = k.shipper_id AND a.day = k.day

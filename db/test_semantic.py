@@ -33,8 +33,13 @@ ROW_TESTS = {
     "cost split adds back to total run cost":
         "SELECT ABS((SELECT SUM(cost_share_eur) FROM v_shipper_avoidable_cost)"
         " - (SELECT SUM(cost_eur) FROM truck_runs WHERE run_id IN (SELECT run_id FROM run_stops))) < 0.01",
-    "is_on_time is NULL exactly for cancelled shipments":
-        "SELECT COUNT(*) = 0 FROM v_shipments WHERE (is_on_time IS NULL) <> (is_cancelled = 1)",
+    "is_on_time is NULL exactly for cancelled or not-yet-due shipments":
+        "SELECT COUNT(*) = 0 FROM v_shipments WHERE (is_on_time IS NULL) <> (is_cancelled = 1 OR is_due = 0)",
+    "not-yet-due = promised after the last day of data":
+        "SELECT COUNT(*) = 0 FROM v_shipments"
+        " WHERE is_due = 0 AND promised_date <= (SELECT MAX(run_date) FROM truck_runs)",
+    "pickup_delay_min is NULL for every non-completed run":
+        "SELECT COUNT(*) = 0 FROM v_truck_runs WHERE run_outcome <> 'completed' AND pickup_delay_min IS NOT NULL",
     "v_node_days has one row per node per day":
         "SELECT (SELECT COUNT(*) FROM v_node_days) = (SELECT COUNT(*) FROM nodes)"
         " * (julianday((SELECT MAX(run_date) FROM truck_runs)) - julianday((SELECT MIN(run_date) FROM truck_runs)) + 1)",
@@ -92,6 +97,24 @@ GOLDEN_TESTS = {
     "H2": """SELECT account_manager, SUM(avoidable_cost_share_eur) AS avoidable_cost_eur
              FROM v_shipper_avoidable_cost WHERE run_date BETWEEN '2026-07-01' AND '2026-09-30'
              GROUP BY account_manager ORDER BY avoidable_cost_eur DESC""",
+    "M11": """SELECT carrier, AVG(pickup_delay_min) AS avg_delay_min
+              FROM v_truck_runs
+              WHERE node_country = 'UK' AND run_date BETWEEN '2026-07-01' AND '2026-09-30'
+              GROUP BY carrier""",
+    "M12": """SELECT shipper_id, shipper_name AS name,
+                     100.0 * (SUM(CASE WHEN pickup_date >= '2026-07-01' THEN volume_packages ELSE 0 END)
+                            - SUM(CASE WHEN pickup_date <  '2026-07-01' THEN volume_packages ELSE 0 END))
+                           / SUM(CASE WHEN pickup_date <  '2026-07-01' THEN volume_packages ELSE 0 END) AS growth_pct
+              FROM v_shipments WHERE pickup_date BETWEEN '2026-04-01' AND '2026-09-30'
+              GROUP BY shipper_id
+              HAVING SUM(CASE WHEN pickup_date < '2026-07-01' THEN volume_packages ELSE 0 END) >= 500
+              ORDER BY growth_pct DESC LIMIT 10""",
+    "M13": """SELECT shipper_country AS country,
+                     100.0 * (1 - 1.0 * SUM(abs_gap_packages) / SUM(forecast_packages)) AS accuracy_pct
+              FROM v_shipper_daily WHERE day BETWEEN '2026-09-01' AND '2026-09-30'
+              GROUP BY shipper_country""",
+    "M14": """SELECT 100.0 * AVG(is_on_time) AS on_time_pct
+              FROM v_shipments WHERE pickup_date BETWEEN '2026-09-03' AND '2026-09-30'""",
 }
 
 

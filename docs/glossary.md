@@ -11,6 +11,9 @@ covers what views can't hold (periods, thresholds, ranking rules).
 
 - **Today** is 2026-10-19. Last quarter = 2026-07-01 to 2026-09-30.
   Last month = September 2026. Quarters: Q1 Jan–Mar, Q2 Apr–Jun, Q3 Jul–Sep, Q4 Oct–Dec.
+- **Data ends** on 2026-09-30 (the latest `run_date`). Anything after that has no data.
+- **"Lately" / "recently" / "these days"** = the last 28 days ending on the latest date
+  in the data: 2026-09-03 to 2026-09-30. State this period in the assumptions.
 - **Peak** = Black Friday to Christmas Eve. Peak 2025 = 2025-11-28 to 2025-12-24.
 - **Week** = Sunday to Saturday, labelled by its Sunday date (`week_start`).
   SQLite: `date(d, '-' || strftime('%w', d) || ' days')`. Never use `%W` (Monday weeks).
@@ -38,10 +41,21 @@ covers what views can't hold (periods, thresholds, ranking rules).
   - Healthy band: 90%–110%. "Missed the band" = below 90% or above 110%.
   - When ranking shippers by attainment, ignore low volume: weekly forecast
     below 50 packages, or quarterly forecast below 500 packages.
+- **Growth** = % change in volume vs the base (earlier) period.
+  **Any ranking of shippers** (growth, drop, attainment, ...) ignores low-volume shippers:
+  at least **500 packages in the base quarter** (or 40 per week for weekly comparisons).
+  Without this, a shipper going from 24 to 2,401 packages tops the list.
 - **Forecast vs actual gap** for a shipper-day = actual − forecast (negative = under
   forecast). "Any day" means every shipper-day with a forecast **or** volume: days with
   volume but no forecast count with forecast 0. Use `v_shipper_daily.gap_packages`;
   "gap of more than N" = `ABS(gap_packages) > N`. Attainment still uses forecast days only.
+- **Forecast error** = SUM(|actual − forecast|) ÷ SUM(forecast) over every shipper-day
+  with a forecast **or** volume (`v_shipper_daily.abs_gap_packages`). Absolute gaps,
+  so over- and under-forecasts can't cancel out.
+  **Forecast accuracy** = 1 − forecast error. Use these for "how accurate" or
+  "how far off" questions, not attainment (attainment lets misses cancel).
+- **Forecast bias** = SUM(actual − forecast) ÷ SUM(forecast) (`gap_packages`).
+  Negative = forecasting too high, positive = too low. Use for "too high / too low".
 - **Unplanned volume** = actual volume on a shipper-day with **no** forecast row
   (e.g. shipping on a bank holiday without opting in). Holidays match the
   shipper's country.
@@ -52,7 +66,13 @@ covers what views can't hold (periods, thresholds, ranking rules).
   **non-cancelled** shipments as the denominator. Cancelled shipments never
   reach the node or customs.
 - **On-time rate** = shipments delivered to the node on or before `promised_date`
-  ÷ **all non-cancelled** shipments. Undelivered (on hold, in transit) count as not on time.
+  ÷ non-cancelled shipments that are **due** (`promised_date` on or before the
+  latest date in the data). Due but undelivered (on hold, in transit) count as not on time.
+  Not-yet-due shipments are left out: counting them as late makes every recent
+  period show a false drop. Use `v_shipments.is_on_time` (NULL when cancelled or not due).
+- **Pickup delay** = actual − planned pickup time, in minutes, on **completed** runs
+  only (`v_truck_runs.pickup_delay_min`). Early pickups count as negative, so the
+  average is a true average. Wasted runs have a pickup time but nothing was picked up.
 - **Cost per package** = total `cost_eur` of all truck runs in the period,
   **including wasted runs** ÷ packages of non-cancelled shipments on those runs.
 - **Truck utilisation** = SUM(`pallets_loaded`) ÷ SUM(`pallet_capacity`).

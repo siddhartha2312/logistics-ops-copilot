@@ -3,7 +3,8 @@
 -- Ground-truth SQL for questions that were NOT used to write the
 -- glossary or the worked examples. Questions were written by the domain
 -- owner without the glossary in front of them. T1, T4, T5 and T8 moved to the dev
--- set on 2026-10-26 after the glossary was fixed on their failures. Do not tune the copilot
+-- set on 2026-10-26, and T13, T17, T23, T28 on 2026-11-27 (M11-M14), after the
+-- glossary was fixed on their failures. Do not tune the copilot
 -- on these: they measure accuracy on unseen questions.
 --
 -- Same conventions as golden_queries.sql:
@@ -160,25 +161,6 @@ ORDER BY week_start;
 
 
 -- ---------------------------------------------------------------------
--- T13. avg pickup delay by carrier for UK in Q3, in minutes
--- Level: medium
--- Definition: completed runs to UK nodes, run_date in Q3 2026; delay = actual - planned
---   pickup time on the run (early pickups count as negative).
--- Check: avg_delay_min
--- ---------------------------------------------------------------------
-SELECT r.carrier,
-       ROUND(AVG((julianday(r.actual_pickup_time) - julianday(r.planned_pickup_time)) * 1440), 1) AS avg_delay_min
-FROM truck_runs r
-JOIN nodes n ON n.node_id = r.node_id
-WHERE n.country = 'UK'
-  AND r.run_outcome = 'completed'
-  AND r.actual_pickup_time IS NOT NULL
-  AND r.run_date BETWEEN '2026-07-01' AND '2026-09-30'
-GROUP BY r.carrier
-ORDER BY avg_delay_min DESC;
-
-
--- ---------------------------------------------------------------------
 -- T14. which milkrun routes have the worst truck fill?
 -- Level: medium
 -- Expect: clarify
@@ -207,28 +189,6 @@ WHERE s.onboarded_date >= '2026-01-01'
   AND NOT EXISTS (SELECT 1 FROM shipments x JOIN truck_runs r ON r.run_id = x.run_id
                   WHERE x.shipper_id = s.shipper_id AND x.status <> 'Cancelled'
                     AND r.run_date >= '2026-08-01');
-
-
--- ---------------------------------------------------------------------
--- T17. top 10 shippers by volume growth, Q3 vs Q2
--- Level: medium
--- Definition: % growth in non-cancelled packages (pickup date), Q3 vs Q2 2026; only
---   shippers with at least 500 packages in Q2.
--- Check: shipper_id|name
--- ---------------------------------------------------------------------
-WITH q AS (
-    SELECT s.shipper_id,
-           SUM(CASE WHEN r.run_date BETWEEN '2026-04-01' AND '2026-06-30' THEN s.packages ELSE 0 END) AS q2,
-           SUM(CASE WHEN r.run_date BETWEEN '2026-07-01' AND '2026-09-30' THEN s.packages ELSE 0 END) AS q3
-    FROM shipments s JOIN truck_runs r ON r.run_id = s.run_id
-    WHERE s.status <> 'Cancelled'
-    GROUP BY s.shipper_id
-)
-SELECT q.shipper_id, sh.name, q.q2, q.q3, ROUND(100.0 * (q.q3 - q.q2) / q.q2, 1) AS growth_pct
-FROM q JOIN shippers sh ON sh.shipper_id = q.shipper_id
-WHERE q.q2 >= 500
-ORDER BY growth_pct DESC
-LIMIT 10;
 
 
 -- ---------------------------------------------------------------------
@@ -335,35 +295,6 @@ ORDER BY shipper_id;
 
 
 -- ---------------------------------------------------------------------
--- T23. forecast accuracy by country for September
--- Level: hard
--- Definition: 1 - SUM|actual - forecast| / SUM forecast over every shipper-day in Sep 2026
---   with a forecast or volume (WAPE accuracy), by shipper country.
--- Check: accuracy_pct
--- ---------------------------------------------------------------------
-WITH actual AS (
-    SELECT s.shipper_id, r.run_date AS day, SUM(s.packages) AS packages
-    FROM shipments s JOIN truck_runs r ON r.run_id = s.run_id
-    WHERE s.status <> 'Cancelled' AND r.run_date BETWEEN '2026-09-01' AND '2026-09-30'
-    GROUP BY s.shipper_id, r.run_date
-),
-fc AS (
-    SELECT shipper_id, forecast_date AS day, forecast_packages AS forecast
-    FROM forecasts WHERE forecast_date BETWEEN '2026-09-01' AND '2026-09-30'
-),
-days AS (SELECT shipper_id, day FROM actual UNION SELECT shipper_id, day FROM fc)
-SELECT sh.country,
-       ROUND(100.0 * (1 - 1.0 * SUM(ABS(COALESCE(a.packages, 0) - COALESCE(f.forecast, 0)))
-                          / SUM(COALESCE(f.forecast, 0))), 1) AS accuracy_pct
-FROM days d
-JOIN shippers sh ON sh.shipper_id = d.shipper_id
-LEFT JOIN actual a ON a.shipper_id = d.shipper_id AND a.day = d.day
-LEFT JOIN fc f ON f.shipper_id = d.shipper_id AND f.day = d.day
-GROUP BY sh.country
-ORDER BY sh.country;
-
-
--- ---------------------------------------------------------------------
 -- T24. which shippers dont send a forecast but still ship?
 -- Level: medium
 -- Definition: shippers with non-cancelled volume on at least one day without a forecast row.
@@ -410,18 +341,6 @@ JOIN shippers sh ON sh.shipper_id = s.shipper_id
 WHERE s.status <> 'Cancelled' AND r.run_date BETWEEN '2026-09-01' AND '2026-09-30'
 GROUP BY sh.country, s.service_level
 ORDER BY sh.country, s.service_level;
-
-
--- ---------------------------------------------------------------------
--- T28. how are we doing on on-time lately?
--- Level: easy
--- Definition: "lately" = last month (Sep 2026); on-time rate over non-cancelled shipments.
--- Check: on_time_pct
--- ---------------------------------------------------------------------
-SELECT ROUND(100.0 * AVG(CASE WHEN s.delivered_to_node_date IS NOT NULL
-                               AND s.delivered_to_node_date <= s.promised_date THEN 1 ELSE 0 END), 1) AS on_time_pct
-FROM shipments s JOIN truck_runs r ON r.run_id = s.run_id
-WHERE s.status <> 'Cancelled' AND r.run_date BETWEEN '2026-09-01' AND '2026-09-30';
 
 
 -- ---------------------------------------------------------------------

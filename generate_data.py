@@ -839,6 +839,8 @@ INDEXES = [
     "CREATE INDEX idx_holidays_country_date ON holidays(country, holiday_date)",
     "CREATE INDEX idx_exceptions_run ON exceptions(run_id)",
     "CREATE INDEX idx_exceptions_shipment ON exceptions(shipment_id)",
+    "CREATE UNIQUE INDEX idx_shippers_id ON shippers(shipper_id)",
+    "CREATE UNIQUE INDEX idx_nodes_id ON nodes(node_id)",
 ]
 
 
